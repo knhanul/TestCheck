@@ -29,6 +29,7 @@ class Provider:
     secrets: tuple[Field, ...]
     server_env: str | None = None        # 실전·모의 서버 선택을 담는 기존 환경변수
     guide: str = ""
+    keyless: bool = False                # API 키 없이 쓰는 공개 공급처(야후 파이낸스)
 
 
 PROVIDERS: dict[str, Provider] = {
@@ -42,6 +43,8 @@ PROVIDERS: dict[str, Provider] = {
                        guide=("공공데이터포털(data.go.kr) 마이페이지의 일반 인증키. 이 서비스는 요청 주소를 만들 때 키를 한 번 인코딩하므로 "
                               "'디코딩' 키를 넣으세요. 인코딩 키(%2B·%2F·%3D 처럼 % 가 들어간 값)를 넣으면 저장할 때 디코딩 키로 바꿔 저장합니다. "
                               "키가 유효해도 '금융위원회_지수시세정보' 활용 신청이 승인돼야 조회됩니다.")),
+    "yahoo": Provider("yahoo", "야후 파이낸스", (), keyless=True,
+                      guide="야후 파이낸스는 API 키가 필요 없습니다. 원자재 선물(WTI·브렌트유·천연가스·금·은·구리·옥수수·대두·밀) 일별 시세를 가져옵니다."),
 }
 USERS = {p: [("web","데이터 검증")] for p in PROVIDERS}
 
@@ -187,6 +190,8 @@ class ProviderKeyStore:
 
     def resolve(self, pid: str) -> Resolved:
         p = PROVIDERS[pid]
+        if p.keyless:
+            return Resolved(pid, "public", {}, self.revision(pid), None, [])
         rev = self.revision(pid)
         stored, srv, has_rows = self._stored(pid)
         warnings: list[str] = []
@@ -254,13 +259,14 @@ class ProviderKeyStore:
         return {
             "id": pid, "name": p.name, "guide": p.guide,
             "source": r.source,
-            "source_label": {"screen": "화면에서 등록됨", "env": "서버 환경변수 사용 중", "none": "키 미설정"}[r.source],
+            "source_label": {"screen": "화면에서 등록됨", "env": "서버 환경변수 사용 중", "none": "키 미설정", "public": "API 키 필요 없음"}[r.source],
             "server": r.server, "server_label": SERVERS.get(r.server or "", None),
             "server_env": p.server_env, "screen_server": srv, "env_server": env_server,
             "fields": fields, "has_screen": has_rows, "env_configured": env_on,
             "revision": int(st.get("revision") or 0), "updated_at": st.get("updated_at"),
             "warnings": r.warnings, "delete_effect": del_effect, "last_check": check,
             "used_by": [{"process": a, "label": b} for a, b in USERS[pid]],
+            "keyless": p.keyless,
         }
 
     def status_all(self) -> dict[str, Any]:
@@ -279,6 +285,8 @@ class ProviderKeyStore:
         """빈 칸은 기존 값 유지, 새 값을 넣은 항목만 바꾼다. 처음 등록이면 비밀 항목을 모두 넣어야 한다."""
         if pid not in PROVIDERS:
             raise KeyError(pid)
+        if PROVIDERS[pid].keyless:
+            raise InvalidInput("이 공급처는 API 키가 필요 없어 등록할 키가 없습니다")
         p = PROVIDERS[pid]
         if not isinstance(values, Mapping):
             raise InvalidInput("입력 형식 오류")

@@ -31,6 +31,7 @@ PROVIDERS = {
     "kiwoom": {"name": "키움증권", "keys": ["KIWOOM_APP_KEY", "KIWOOM_SECRET_KEY", "KIWOOM_ENV"]},
     "ecos": {"name": "한국은행 ECOS", "keys": [ECOS_ENV]},
     "datago": {"name": "공공데이터포털", "keys": [DATAGO_ENV]},
+    "yahoo": {"name": "야후 파이낸스", "keys": [], "keyless": True},
 }
 
 
@@ -93,6 +94,15 @@ CATALOG: list[Indicator] = [
               "금융위원회_지수시세정보 getStockMarketIndex_V3 idxNm", "지수명 '코스피' 일치 여부는 키 설정 뒤 확인"),
     Indicator("dg_kosdaq", "datago", "국내 지수", "코스닥", "코스닥", "지수", None, None, True,
               "금융위원회_지수시세정보 getStockMarketIndex_V3 idxNm", "지수명 '코스닥' 일치 여부는 키 설정 뒤 확인"),
+    Indicator("yf_wti", "yahoo", "에너지", "WTI 원유", "CL=F", "선물", "USD/배럴", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 CL=F (NYMEX)"),
+    Indicator("yf_brent", "yahoo", "에너지", "브렌트유", "BZ=F", "선물", "USD/배럴", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 BZ=F (NYMEX)"),
+    Indicator("yf_natgas", "yahoo", "에너지", "천연가스", "NG=F", "선물", "USD/MMBtu", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 NG=F (NYMEX)"),
+    Indicator("yf_gold", "yahoo", "귀금속", "금", "GC=F", "선물", "USD/온스", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 GC=F (COMEX)"),
+    Indicator("yf_silver", "yahoo", "귀금속", "은", "SI=F", "선물", "USD/온스", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 SI=F (COMEX)"),
+    Indicator("yf_copper", "yahoo", "산업금속", "구리", "HG=F", "선물", "USD/파운드", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 HG=F (COMEX)"),
+    Indicator("yf_corn", "yahoo", "농산물", "옥수수", "ZC=F", "선물", "센트/부셸", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 ZC=F (CBOT)"),
+    Indicator("yf_soybean", "yahoo", "농산물", "대두", "ZS=F", "선물", "센트/부셸", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 ZS=F (CBOT)"),
+    Indicator("yf_wheat", "yahoo", "농산물", "밀", "ZW=F", "선물", "센트/부셸", None, True, "야후 파이낸스 chart API 근월물 연속 심볼 ZW=F (CBOT)"),
 ]
 BY_ID = {i.id: i for i in CATALOG}
 
@@ -221,7 +231,7 @@ class MacroService:
             r = self.keys.resolve(pid)
         except Exception:  # noqa: BLE001 - 상태 표시는 조회를 막지 않는다
             return {}
-        return {"source": r.source, "source_label": {"screen": "화면에서 등록됨", "env": "서버 환경변수", "none": "키 미설정"}[r.source],
+        return {"source": r.source, "source_label": {"screen": "화면에서 등록됨", "env": "서버 환경변수", "none": "키 미설정", "public": "API 키 필요 없음"}[r.source],
                 "key_warnings": r.warnings}
 
     def _key(self, name: str) -> str:
@@ -238,6 +248,8 @@ class MacroService:
         if pid in ("kis", "kiwoom"):
             c = load_credentials(pid, self.env)
             out.update(configured=c.configured, env={"real": "실전", "mock": "모의"}.get(c.env, c.env))
+        elif p.get("keyless"):
+            out.update(configured=True, env="-", keyless=True)
         else:
             out.update(configured=bool(self._key(p["keys"][0])), env="-")
         if pid == "kiwoom":
@@ -507,6 +519,52 @@ class MacroService:
             except Exception as e:  # noqa: BLE001
                 res.append(self._row(i, "실패", _safe(e)))
         return res
+
+    # ---------------- 야후 파이낸스 (키 없음)
+    def _yahoo(self):
+        if getattr(self, "_yahoo_client", None) is None:
+            from connect.providers.yahoo import YahooClient
+            self._yahoo_client = YahooClient(self.tr)
+        return self._yahoo_client
+
+    def _run_yahoo(self, inds, start, end, st):
+        from connect.providers.yahoo import YahooError, summarize
+        st["auth"] = "키 필요 없음(공개 자료)"
+        res = []
+        for i in inds:
+            try:
+                got = self._yahoo().fetch(i.code)
+                rows = self._clip([dict(r) for r in got["rows"]], start, end)
+                meta = got["meta"]
+                unit = i.unit
+                if meta.get("currency") == "USX" and unit and not unit.startswith("센트"):
+                    unit = "센트" + unit
+                row = self._row(i, "성공" if rows else "데이터 없음",
+                                None if rows else "응답은 정상이지만 기간 안 일별 자료 없음(휴장·심볼 확인)", rows,
+                                source=f"야후 파이낸스 chart API ({got['host']})", provider_label=meta.get("name"))
+                row["unit"] = unit
+                row.update(summarize(rows, meta))
+                row["meta"] = {k: meta.get(k) for k in ("symbol", "name", "currency", "exchange", "instrument", "exchange_timezone", "market_time_kst")}
+                res.append(row)
+            except YahooError as e:
+                label = {"rate_limited": "호출 제한", "no_data": "데이터 없음"}.get(e.kind, "실패")
+                res.append(self._row(i, label, _safe(e)))
+            except Exception as e:  # noqa: BLE001
+                res.append(self._row(i, "실패", _safe(e)))
+        return res
+
+    def _check_yahoo(self) -> dict[str, Any]:
+        from connect.providers.yahoo import YahooError
+        try:
+            got = self._yahoo().fetch("CL=F", "1mo")
+        except YahooError as e:
+            oc = e.kind if e.kind in ("rate_limited", "network", "no_data") else "provider_error"
+            return _check_res(oc, "키 필요 없음", "실패", _safe(e), "야후 파이낸스는 API 키가 필요 없습니다. 잠시 뒤 다시 확인하세요.")
+        rows = got["rows"]
+        if not rows:
+            return _check_res("no_data", "키 필요 없음(공개 자료)", "자료 없음", "정상 응답이지만 WTI 원유(CL=F) 일별 자료 없음")
+        return _check_res("ok", "키 필요 없음(공개 자료)", f"수신 성공 {len(rows)}건", f"WTI 원유(CL=F) 최근 거래일 {rows[-1]['date']}",
+                          detail={"probe": f"v8/finance/chart/CL=F ({got['host']})"})
 
 
     # ------------------------------------------------------------ 연결 확인(운영·설정 > 데이터 공급처 연결)

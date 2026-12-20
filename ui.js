@@ -35,9 +35,9 @@ async function reload(){
  state=await api('state')
  $('cards').innerHTML=state.providers.map(p=>{
  const c=p.last_check,valid=c&&!c.stale
- return '<article><div class="bar"><em>'+({kis:'KIS',kiwoom:'KIWOOM',ecos:'ECOS',datago:'DATA.GO.KR'})[p.id]+'</em><div class="grow"></div><span class="tag '+(valid?c.outcome==='ok'?'ok':'warn':'')+'">'+esc(valid?c.outcome==='ok'?'수신 성공':c.outcome_label:p.source==='none'?'키 미설정':'확인 전')+'</span></div><b>'+p.name+'</b><p>'+esc(p.source_label)+(p.server_label?' · '+p.server_label:'')+'<small>'+esc(valid?when(c.checked_at):p.warnings.join(' ')||'연결 확인 기록 없음')+'</small></p><div class="bar"><button id="edit'+p.id+'">키 설정</button><button id="test'+p.id+'" '+(p.source==='none'?'disabled':'')+'>연결 확인</button></div></article>'
+ return '<article><div class="bar"><em>'+({kis:'KIS',kiwoom:'KIWOOM',ecos:'ECOS',datago:'DATA.GO.KR',yahoo:'YAHOO FINANCE'})[p.id]+'</em><div class="grow"></div><span class="tag '+(valid?c.outcome==='ok'?'ok':'warn':'')+'">'+esc(valid?c.outcome==='ok'?'수신 성공':c.outcome_label:p.source==='none'?'키 미설정':'확인 전')+'</span></div><b>'+p.name+'</b><p>'+esc(p.source_label)+(p.server_label?' · '+p.server_label:'')+'<small>'+esc(valid?when(c.checked_at):p.warnings.join(' ')||(p.keyless?'API 키 없이 바로 조회할 수 있어요':'연결 확인 기록 없음'))+'</small></p><div class="bar">'+(p.keyless?'':'<button id="edit'+p.id+'">키 설정</button>')+'<button id="test'+p.id+'" '+(p.source==='none'?'disabled':'')+'>연결 확인</button></div></article>'
  }).join('')
- for(const p of state.providers){$('edit'+p.id).onclick=()=>edit(p);$('test'+p.id).onclick=()=>work(()=>check([p]))}
+ for(const p of state.providers){if($('edit'+p.id))$('edit'+p.id).onclick=()=>edit(p);$('test'+p.id).onclick=()=>work(()=>check([p]))}
  $('history').innerHTML='<option value="">최근 조회 기록 ('+state.history.length+')</option>'+state.history.map(h=>'<option value="'+h.id+'">#'+h.id+' · '+when(h.stamp)+'</option>').join('')
  $('clear').disabled=!state.history.length
 }
@@ -65,8 +65,8 @@ function chart(rows){
  return '<svg width="100" height="32"><polyline fill="none" stroke="#087968" stroke-width="2" points="'+a.map((v,i)=>[2+i*96/(a.length-1),h===l?16:29-26*(v-l)/(h-l)].join(',')).join(' ')+'"/></svg>'
 }
 function detail(i){
- const r=report.indicators[i],p=report.providers.find(x=>x.id===r.provider)
- modal(r.name,'<p>'+esc([r.provider_name,p.env,r.code,r.kind,r.unit||'단위 미확인'].join(' · '))+'</p><b>인증 · '+esc(p.auth)+'</b><p>'+esc(r.reason||r.provider_label||r.basis)+'</p><small>중복 제외 '+(r.quality.duplicates||0)+'건 · 유효하지 않은 값 제외 '+(r.quality.invalid||0)+'건 · 4일 초과 간격 '+r.gaps.length+'회</small><div class="scroll"><table><tr><th>날짜</th><th>시가</th><th>고가</th><th>저가</th><th>값</th></tr>'+[...r.rows].reverse().map(x=>'<tr>'+[esc(x.date),fmt(x.open),fmt(x.high),fmt(x.low),fmt(x.value)].map(y=>'<td>'+y+'</td>').join('')+'</tr>').join('')+'</table></div>')
+ const r=report.indicators[i],p=report.providers.find(x=>x.id===r.provider),vol=r.rows.some(x=>x.volume!=null)
+ modal(r.name,(r.latest_price!=null?'<p><b>최근 값 '+fmt(r.latest_price)+'</b> '+esc(r.unit||'')+' · 전일 종가 '+fmt(r.previous_close)+' · 등락 '+(r.change==null?'—':(r.change>0?'+':'')+fmt(r.change))+' ('+(r.change_pct==null?'—':(r.change_pct>0?'+':'')+r.change_pct.toFixed(2)+'%')+')<br><small>기준일 '+esc(r.latest_date||'—')+' · 최근 체결 '+esc(r.latest_time_kst||'—')+(r.meta&&r.meta.name?' · '+esc(r.meta.name):'')+'</small></p>':'')+'<p>'+esc([r.provider_name,p?p.env:null,r.code,r.kind,r.unit||'단위 미확인'].join(' · '))+'</p><b>인증 · '+esc(p?p.auth:'—')+'</b><p>'+esc(r.reason||r.provider_label||r.basis)+'</p><small>중복 제외 '+(r.quality.duplicates||0)+'건 · 유효하지 않은 값 제외 '+(r.quality.invalid||0)+'건 · 4일 초과 간격 '+r.gaps.length+'회</small><div class="scroll"><table><tr><th>날짜</th><th>시가</th><th>고가</th><th>저가</th><th>값</th>'+(vol?'<th>거래량</th>':'')+'</tr>'+[...r.rows].reverse().map(x=>'<tr>'+[esc(x.date),fmt(x.open),fmt(x.high),fmt(x.low),fmt(x.value)].concat(vol?[fmt(x.volume)]:[]).map(y=>'<td>'+y+'</td>').join('')+'</tr>').join('')+'</table></div>')
 }
 function show(){
  const a=report.indicators

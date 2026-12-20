@@ -41,3 +41,7 @@ python verify.py는 임시 저장소와 가짜 응답으로 4개 공급처를 �
 ## 누니 ID(카카오) 로그인 (testcheck.nuni.co.kr)
 
 `CHECK_AUTH_MODE=nuni_id` 이면 Basic 인증 대신 누니 ID(카카오) 로그인을 씁니다. 로그인하지 않으면 `/login` 의 "카카오로 로그인" 화면이 나오고, `/api/*` 는 401 입니다(`/api/health` 는 항상 200). 필요한 설정은 `NUNI_ID_CLIENT_ID`, `NUNI_ID_CLIENT_SECRET`, `NUNI_ID_REDIRECT_URI`, `NUNI_ID_POST_LOGOUT_URI`, `NUNI_ID_ALLOWED_SUBS`(허용할 누니 회원 ID, 쉼표 구분), 선택 `NUNI_ID_INTERNAL_URL`(도커 내부 누니 ID 주소)입니다. 비밀값은 `.env` 에만 둡니다. 로그인 시험은 `python -m pytest -q tests` 입니다.
+
+## 야후 파이낸스 원자재 (2026-12-20)
+
+야후 파이낸스는 API 키 없이 공개 chart API(`query1`, 실패 시 `query2`)로 원자재 선물 9개(WTI 원유 CL=F, 브렌트유 BZ=F, 천연가스 NG=F, 금 GC=F, 은 SI=F, 구리 HG=F, 옥수수 ZC=F, 대두 ZS=F, 밀 ZW=F)의 일별 시세를 가져옵니다. 최근 값, 전일 종가, 등락·등락률, 단위, 최근 체결 시각(KST), 거래량을 함께 보여 줍니다. 야후는 기본 User-Agent 요청을 429 로 막으므로 브라우저 모양 User-Agent 를 보내고, 연속 호출 사이를 조금 띄웁니다.
