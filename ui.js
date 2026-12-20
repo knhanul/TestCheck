@@ -4,7 +4,8 @@ const chosen=new Set(['us_dji','us_spx','us_comp','kw_kospi','kw_kosdaq','ecos_u
 function tell(s){clearTimeout(timer);$('msg').textContent=s;timer=setTimeout(()=>$('msg').textContent='',5200)}
 async function api(path,data){
  const r=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json','X-Check':'1'},body:JSON.stringify(data)}:{})
- const v=await r.json();if(!r.ok)throw Error(v.detail||'서버 연결 확인 필요');return v
+ if(r.status===401&&path!=='auth/me'){location.href='/login';throw Error('로그인이 필요해요.')}
+ const v=await r.json();if(!r.ok)throw Error(v.detail||v.reason||'서버 연결 확인 필요');return v
 }
 async function work(fn){
  if(busy)return;busy=true;document.querySelector('main').inert=true
@@ -79,4 +80,9 @@ function save(ext){
  const csv=lines.map(row=>row.map(v=>'"'+(typeof v==='string'&&/^\s*[=+@-]/.test(v)?"'":"")+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n')
  const b=document.createElement('a');b.download='data-check-'+report.received+'.'+ext;b.href=URL.createObjectURL(new Blob([ext==='csv'?'\ufeff'+csv:JSON.stringify(report,null,2)],{type:ext==='csv'?'text/csv;charset=utf-8':'application/json'}));b.click();setTimeout(()=>URL.revokeObjectURL(b.href),3000)
 }
-work(async()=>{await reload();draw();if(state.history.length){$('history').value=state.history[0].id;report=await api('history',{id:state.history[0].id});show()}})
+async function whoami(){
+ try{const me=await api('auth/me');$('who').textContent=me.name+' 님';$('who').hidden=false;$('logout').hidden=false
+  $('logout').onclick=async()=>{try{const r=await fetch('/auth/logout',{method:'POST',headers:{'X-CSRF-Token':me.csrf}});const v=await r.json();if(!r.ok)throw Error(v.detail||'로그아웃 실패');location.href=v.redirect||'/login'}catch(e){tell(e.message)}}
+ }catch(e){}
+}
+work(async()=>{await whoami();await reload();draw();if(state.history.length){$('history').value=state.history[0].id;report=await api('history',{id:state.history[0].id});show()}})

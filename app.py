@@ -38,21 +38,34 @@ svc=MacroService(SimpleNamespace(is_live=True,macro_kiwoom_live=True),keys=keys)
 guard=threading.RLock()
 app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 password=os.getenv('CHECK_PASSWORD','')
-@app.middleware('http')
-async def protect(req:Request,call_next):
-    if password:
-        token=base64.b64encode(('admin:'+password).encode()).decode()
-        if not secrets.compare_digest(req.headers.get('authorization','').encode(),('Basic '+token).encode()):
-            return Response(status_code=401,headers={'WWW-Authenticate':'Basic realm="DataCheck"'})
-    elif req.url.hostname not in ('localhost','127.0.0.1','::1') or not req.client or req.client.host not in ('::1','127.0.0.1'):
-        return Response(status_code=403)
-    if req.method!='GET' and req.headers.get('x-check')!='1':return Response(status_code=403)
-    res=await call_next(req)
-    res.headers.update({'Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'"})
-    return res
+nuni_mode=os.getenv('CHECK_AUTH_MODE','').strip().lower().replace('-','_')=='nuni_id'
+if nuni_mode:
+    # 누니 ID(카카오) 로그인 — Basic 인증 팝업 없이 로그인 페이지·세션 쿠키를 쓴다.
+    import nuni_auth
+    nuni_auth.install(app)
+else:
+    @app.middleware('http')
+    async def protect(req:Request,call_next):
+        if password:
+            token=base64.b64encode(('admin:'+password).encode()).decode()
+            if not secrets.compare_digest(req.headers.get('authorization','').encode(),('Basic '+token).encode()):
+                return Response(status_code=401,headers={'WWW-Authenticate':'Basic realm="DataCheck"'})
+        elif req.url.hostname not in ('localhost','127.0.0.1','::1') or not req.client or req.client.host not in ('::1','127.0.0.1'):
+            return Response(status_code=403)
+        if req.method!='GET' and req.headers.get('x-check')!='1':return Response(status_code=403)
+        res=await call_next(req)
+        res.headers.update({'Cache-Control':'no-store','X-Frame-Options':'DENY','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'"})
+        return res
+
+    @app.get('/api/health')
+    def health():return {'ok':True}
 
 @app.get('/')
-def page():return FileResponse(root/'index.html')
+def page(req:Request):
+    if nuni_mode and not nuni_auth.session_user(req.cookies.get(nuni_auth.SESSION_COOKIE),app.state.nuni_cfg):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse('/login',status_code=303)
+    return FileResponse(root/'index.html')
 @app.get('/ui.js')
 def js():return FileResponse(root/'ui.js',media_type='application/javascript')
 

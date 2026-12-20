@@ -37,3 +37,7 @@ docker compose up -d --build
 성공은 유효한 일별 값이 한 건 이상 있다는 뜻입니다. 오늘 포함 달력일 범위 안에서 공급처가 한 번에 반환한 데이터에 대해 중복일, 잘못된 날짜·값, 기준일 경과, 4일을 넘는 자료 간격을 검사합니다. 잘못된 값은 제외하고 날짜가 겹치면 마지막 유효값을 남깁니다. 휴장일 보정이나 전 기간 완전성 검증은 하지 않습니다. 4일 이상 경과 표시는 휴일일 수도 있습니다. 종목코드의 앞자리 0을 유지하려면 CSV를 열 때 코드 열을 텍스트로 지정하세요.
 
 python verify.py는 임시 저장소와 가짜 응답으로 4개 공급처를 검사합니다. 실제 키는 필요 없습니다. 모의 응답 테스트는 실서버 수신 보장이 아닙니다.
+
+## 누니 ID(카카오) 로그인 (testcheck.nuni.co.kr)
+
+`CHECK_AUTH_MODE=nuni_id` 이면 Basic 인증 대신 누니 ID(카카오) 로그인을 씁니다. 로그인하지 않으면 `/login` 의 "카카오로 로그인" 화면이 나오고, `/api/*` 는 401 입니다(`/api/health` 는 항상 200). 필요한 설정은 `NUNI_ID_CLIENT_ID`, `NUNI_ID_CLIENT_SECRET`, `NUNI_ID_REDIRECT_URI`, `NUNI_ID_POST_LOGOUT_URI`, `NUNI_ID_ALLOWED_SUBS`(허용할 누니 회원 ID, 쉼표 구분), 선택 `NUNI_ID_INTERNAL_URL`(도커 내부 누니 ID 주소)입니다. 비밀값은 `.env` 에만 둡니다. 로그인 시험은 `python -m pytest -q tests` 입니다.
