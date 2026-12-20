@@ -76,12 +76,20 @@ def sign(claims, alg="RS256"):
 
 
 class FakeNuni:
-    def __init__(self):
+    def __init__(self, internal=None):
         self.patch = {}
         self.nonce = None
+        self.internal = internal
+        self.requests = []
 
     def __call__(self, url, data=None, headers=None, timeout=10):
         n, e, _ = KEY
+        self.requests.append((url, data, dict(headers or {})))
+        if self.internal and url.startswith(self.internal + "/"):
+            # nuni-id 흉내: 내부 HTTP 요청은 X-Forwarded-Proto: https 가 없으면 400 invalid_request (https required)
+            if (headers or {}).get("X-Forwarded-Proto") != "https":
+                return 400, {"error": "invalid_request", "error_description": "https required"}
+            url = ISS + url[len(self.internal):]
         if url.endswith("/.well-known/openid-configuration"):
             return 200, {"issuer": ISS, "authorization_endpoint": ISS + "/oauth/authorize", "token_endpoint": ISS + "/oauth/token",
                          "jwks_uri": ISS + "/jwks", "end_session_endpoint": ISS + "/oauth/end_session"}
@@ -103,9 +111,11 @@ ENV = {"CHECK_AUTH_MODE": "nuni_id", "NUNI_ID_ISSUER": ISS, "NUNI_ID_CLIENT_ID":
        "NUNI_ID_POST_LOGOUT_URI": "https://testcheck.nuni.co.kr/", "NUNI_ID_ALLOWED_SUBS": SUB, "NUNI_ID_COOKIE_SECURE": "1"}
 
 
-def make(**kw):
+def make(internal=None, **kw):
     e = dict(ENV); e.update(kw)
-    fake = FakeNuni()
+    if internal:
+        e["NUNI_ID_INTERNAL_URL"] = internal
+    fake = FakeNuni(internal)
     from fastapi import FastAPI
     a = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     nuni_auth.install(a, env=e, fetch=fake)
@@ -238,6 +248,36 @@ class T(unittest.TestCase):
         c, _ = make(NUNI_ID_ALLOWED_SUBS="")
         self.assertEqual(c.get("/api/state").status_code, 503)
         self.assertEqual(c.get("/login").status_code, 503)
+
+    def test_internal_token_request_wire_format(self):
+        """도커 내부 주소로 보내는 토큰 요청이 nuni-id 가 요구하는 형식인지 확인."""
+        internal = "http://nuni-id:8080"
+        c, fake = make(internal=internal)
+        r = do_login(c, fake)
+        self.assertEqual(r.status_code, 303); self.assertEqual(r.headers["location"], "/")
+        tok = [x for x in fake.requests if x[0] == internal + "/oauth/token"]
+        self.assertEqual(len(tok), 1)
+        url, data, hdr = tok[0]
+        h = {k.lower(): v for k, v in hdr.items()}
+        self.assertEqual(h.get("x-forwarded-proto"), "https")
+        self.assertEqual(h.get("content-type"), "application/x-www-form-urlencoded")
+        self.assertTrue(h.get("authorization", "").startswith("Basic "))
+        import base64 as b
+        cid, sec = b.b64decode(h["authorization"][6:]).decode().split(":", 1)
+        self.assertEqual(urllib.parse.unquote(cid), CID); self.assertTrue(sec)
+        form = urllib.parse.parse_qs(data.decode())
+        self.assertEqual(form["grant_type"], ["authorization_code"]); self.assertEqual(form["code"], ["abc"])
+        self.assertEqual(form["redirect_uri"], ["https://testcheck.nuni.co.kr/auth/nuni/callback"])
+        self.assertTrue(form["code_verifier"][0])
+        self.assertNotIn("client_secret", form)  # Basic 과 post 인증을 함께 쓰면 invalid_request
+        for u_, _, hd in fake.requests:
+            if u_.startswith(internal):
+                self.assertEqual(hd.get("X-Forwarded-Proto"), "https", u_)
+
+    def test_internal_without_forwarded_proto_would_fail(self):
+        # 가짜 누니 ID 가 실제처럼 https 표시 없는 내부 요청을 거부하는지(시험 장치 자체 점검)
+        f = FakeNuni(internal="http://nuni-id:8080")
+        self.assertEqual(f("http://nuni-id:8080/oauth/token", b"x", {})[0], 400)
 
     def test_real_app_routes(self):
         # 실제 app 객체: nuni 모드에서 /api/state 401, / 는 /login 으로

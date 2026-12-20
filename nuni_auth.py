@@ -6,7 +6,7 @@ apitest/stock 의 src/stockapp/auth.py 와 같은 방식이다.
   → /auth/nuni/callback → id_token(RS256) 서명·iss·aud·exp·nonce·brand_id=nuni 검증
   → 허용 목록(NUNI_ID_ALLOWED_SUBS) 확인 → 서명된 세션 쿠키(Secure·HttpOnly·SameSite=Lax).
 - 미로그인: 화면은 로그인 페이지(/login), /api/* 는 401 JSON. /api/health 는 항상 열림.
-- 서버→누니 ID 통신은 NUNI_ID_INTERNAL_URL(도커 내부 http://nuni-id:8080, HTTP/1.1)로 보내고,
+- 서버→누니 ID 통신은 NUNI_ID_INTERNAL_URL(도커 내부 http://nuni-id:8080, HTTP/1.1)로 X-Forwarded-Proto: https 를 붙여 보내고,
   실패하면 공개 주소 https://id.nuni.co.kr 로 한 번 더 시도한다. 브라우저가 가는 주소는 항상 공개 주소.
 - 켜져 있는데 설정이 빠졌으면 잠근 상태(503)로 둔다. 토큰·시크릿은 로그에 남기지 않는다.
 """
@@ -165,7 +165,11 @@ class Client:
         c = self.cfg
         if c["internal"] and url.startswith(c["issuer"] + "/"):
             try:
-                return self.fetch(c["internal"] + url[len(c["issuer"]):], data, headers)
+                # 도커 내부는 HTTP 지만, nuni-id 는 /oauth/token 을 HTTPS 요청에만 허용한다.
+                # 앞단 nginx(nuni-id-proxy)가 루프백에서 X-Forwarded-Proto 를 넘기므로 https 로 표시한다(Caddy 와 같은 방식).
+                h = dict(headers or {})
+                h["X-Forwarded-Proto"] = "https"
+                return self.fetch(c["internal"] + url[len(c["issuer"]):], data, h)
             except NuniError:
                 pass
         return self.fetch(url, data, headers)
